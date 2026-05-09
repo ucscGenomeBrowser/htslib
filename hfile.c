@@ -1037,6 +1037,8 @@ static int try_exe_add_scheme_handler(const char *scheme,
 }
 #endif
 
+static int load_hfile_plugins(void);
+
 HTSLIB_EXPORT
 void hfile_add_scheme_handler(const char *scheme,
                               const struct hFILE_scheme_handler *handler)
@@ -1047,6 +1049,18 @@ void hfile_add_scheme_handler(const char *scheme,
         return;
     }
     if (!schemes) {
+        // Lazily initialize the plugin/scheme machinery so callers may
+        // register handlers before the first hopen().  Recursion-safe:
+        // load_hfile_plugins() sets `schemes` before invoking any plugin
+        // init that calls back into this function.
+        pthread_mutex_lock(&plugins_lock);
+        if (!schemes)
+            (void) load_hfile_plugins();
+        pthread_mutex_unlock(&plugins_lock);
+    }
+    if (!schemes) {
+        // load_hfile_plugins() failed; fall back to the Windows DLL
+        // workaround if applicable, otherwise warn.
         if (try_exe_add_scheme_handler(scheme, handler) != 0) {
             hts_log_warning("Couldn't register scheme handler for %s", scheme);
         }
